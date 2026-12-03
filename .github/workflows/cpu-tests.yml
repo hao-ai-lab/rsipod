@@ -1,0 +1,158 @@
+name: CPU tests
+# Fork PRs never run on the self-hosted runner: `runs-on` below picks RSIPOD_CI_RUNNER only for
+# pushes, manual runs and PRs whose head branch is in this repository. GPU and torch cases run in
+# the Modal GPU CI (.github/modal-ci/), which posts the `modal-gpu` commit status.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  PYTHONNOUSERSITE: "1"
+  CUDA_VISIBLE_DEVICES: ""
+  RSIPOD_VLLM_PYTHON: ""
+jobs:
+  func-conformance-cases:
+    # Conformance cases fail labs that lack their property (fake labs, CPU, Python ${{ matrix.python }})
+    name: "func: Test suite self-check (Py ${{ matrix.python }})"
+    # requires-python is >=3.11 (pyproject.toml), so every supported minor version runs.
+    # Only 3.12 may use the self-hosted runner, which has one python3; the others run on
+    # GitHub-hosted runners, where setup-python installs that exact version.
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13", "3.14"]
+    runs-on: ${{ (matrix.python == '3.12' && vars.RSIPOD_CI_RUNNER != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && vars.RSIPOD_CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          clean: true
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        if: runner.environment == 'github-hosted'
+        with:
+          python-version: ${{ matrix.python }}
+      - working-directory: core
+        run: python3 -m unittest discover -s conformance -t . -v
+  func-core-framework:
+    # Framework kernel, forksafe, and conformance c0-c10 on the toy lab (CPU, Python ${{ matrix.python }})
+    name: "func: Core kernel & CLI (Py ${{ matrix.python }})"
+    # requires-python is >=3.11 (pyproject.toml), so every supported minor version runs.
+    # Only 3.12 may use the self-hosted runner, which has one python3; the others run on
+    # GitHub-hosted runners, where setup-python installs that exact version.
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13", "3.14"]
+    runs-on: ${{ (matrix.python == '3.12' && vars.RSIPOD_CI_RUNNER != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && vars.RSIPOD_CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          clean: true
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        if: runner.environment == 'github-hosted'
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Run the kernel's unittest cases on the toy engine (standard library only; torch cases skip)
+        run: python3 -m unittest discover -s core/kernel -t core -v
+      - name: Run forksafe's unittest cases with stand-in torch.cuda, NVML and Triton (no GPU; the real-torch case skips without torch)
+        run: python3 -m unittest discover -s core -p 'test_forksafe.py' -v
+      - name: Run the rsipod runtime kit, CLI, daemon, and launcher tests (IPC, process trees, hooks, overlays, BaseLab 11/11, HTTP box daemon, local/Docker/gVisor/Slurm launchers)
+        run: python3 -W error::ResourceWarning -m unittest discover -s core/rsipod -t core -v
+      - name: Run rsipod doctor (core health + all engine registrations without eager GPU/torch imports)
+        env:
+          PYTHONPATH: core
+        run: python3 -m rsipod doctor
+      - name: Run site/facts and README consistency validator tests
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+      - name: Run rstack deterministic engineering gate script tests
+        run: python3 -W error::ResourceWarning -m unittest discover -s .agents/plugins/rstack/scripts -p 'test_*.py' -v
+      - name: Run public documentation lint gate (broken links, anchors, duplicate artifacts)
+        run: python3 .agents/plugins/rstack/scripts/docs_lint.py
+      - name: Run the CI timing comment's golden cases (API records in, the comment's numbers out; no network)
+        run: python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v
+      - name: Run the engine onboarding template skeleton golden tests
+        run: python3 -m unittest discover -s template/adapter -t template -v
+      - name: Run the conformance cases c0-c10 against the kernel's toy lab (2 ranks, step-gap host, session)
+        working-directory: core
+        run: python3 -m conformance --lab kernel.toy_lab:ToyLab
+  func-vllm-adapter:
+    # vLLM adapter golden tests on in-process ranks of the toy engine (CPU, no vLLM)
+    name: "func: vLLM adapter (CPU)"
+    runs-on: ${{ (vars.RSIPOD_CI_RUNNER != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && vars.RSIPOD_CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          clean: true
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        if: runner.environment == 'github-hosted'
+        with:
+          python-version: "3.12"
+      - name: Run the adapter's unittest cases (host, worker group, sides, graph detection; collective_rpc is an in-process loop)
+        run: python3 -m unittest discover -s repos/vllm/adapter -t repos/vllm -v
+  func-vllm-services:
+    # vLLM services golden tests with fake engines (CPU; vLLM and torch cases skip)
+    name: "func: vLLM services (CPU)"
+    runs-on: ${{ (vars.RSIPOD_CI_RUNNER != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && vars.RSIPOD_CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          clean: true
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        if: runner.environment == 'github-hosted'
+        with:
+          python-version: "3.12"
+      - name: Create isolated job virtualenv with pytest
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pytest-venv"
+          "$RUNNER_TEMP/pytest-venv/bin/python" -m pip install --quiet --disable-pip-version-check pytest
+      - name: Run the services' pytest cases (launcher, zygote, refresh) against fake vllm serve processes; cases that need vLLM (RSIPOD_VLLM_PYTHON) or torch skip and are listed (-rs)
+        run: '"$RUNNER_TEMP/pytest-venv/bin/python" -m pytest -v -rs repos/vllm/services'
+  func-sglang-adapter:
+    # SGLang adapter, zygote services, and conformance c0-c10 on the SGLang-shaped toy (CPU, no SGLang)
+    name: "func: SGLang adapter (CPU)"
+    runs-on: ${{ (vars.RSIPOD_CI_RUNNER != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && vars.RSIPOD_CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          clean: true
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        if: runner.environment == 'github-hosted'
+        with:
+          python-version: "3.12"
+      - name: Run SGLang adapter golden tests (real spawned toy TP workers)
+        run: python3 -m unittest discover -s repos/sglang/adapter -t repos/sglang -v
+      - name: Run SGLang zygote golden tests (real fork, forksafe, linecache refresh)
+        run: python3 -m unittest discover -s repos/sglang/services -t repos/sglang -v
+      - name: Run conformance c0-c10 against ToySglangLab via unified CLI
+        env:
+          PYTHONPATH: ${{ github.workspace }}/core
+        run: python3 -m rsipod conformance sglang
+  func-modal-ci-runner:
+    # Modal GPU CI runner and loop golden cases (CPU; real git mirror/archive, stand-in modal CLI, no GitHub calls)
+    name: "func: GPU CI runner self-test (CPU)"
+    runs-on: ${{ (vars.RSIPOD_CI_RUNNER != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && vars.RSIPOD_CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          clean: true
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        if: runner.environment == 'github-hosted'
+        with:
+          python-version: "3.12"
+      - name: Run Modal GPU CI runner golden tests
+        run: python3 .github/modal-ci/test_modal_ci.py -v

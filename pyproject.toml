@@ -1,0 +1,124 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rsipod"
+version = "0.1.0"
+description = "Shared engine-agnostic live-engine transaction kernel, stdlib runtime kit, conformance suite, and pre-fork CUDA guards for rsipod."
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+rsipod = "rsipod.cli:main"
+
+# `core` is the shared import root (`PYTHONPATH=core`) used by
+# `rsipod.cli`, `rsipod.lab`, `forksafe`, `ray_participants`, and every engine
+# adapter under `repos/*/`, so exposing these top-level names is
+# intentional. Offline editable installs require standard PEP 517 isolation
+# opt-out (`pip install --no-build-isolation --no-deps -e .`).
+#
+# Setuptools `packages` globs every `*.py` file in a package directory via
+# `build_py.find_package_modules` and `exclude-package-data` only filters data
+# files, not Python modules. Keeping `packages = []` with `include-package-data`
+# disabled and enumerating runtime modules in `py-modules` (each package's
+# `__init__.py` is auto-included) excludes all `test_*.py` / `*_test.py` files
+# from built wheels and sdists (`scripts/test_packaging.py`
+# verifies this list stays in sync with `core`).
+[tool.setuptools]
+package-dir = { "" = "core" }
+packages = []
+include-package-data = false
+py-modules = [
+  "forksafe",
+  "livestream",
+  "ray_participants",
+  "conformance.__main__",
+  "conformance.cases",
+  "conformance.lab",
+  "rsipod.__main__",
+  "rsipod.autoscaler",
+  "rsipod.cli",
+  "rsipod.lab_cli",
+  "rsipod.diffs",
+  "rsipod.doctor",
+  "rsipod.graph_kernels",
+  "rsipod.harness",
+  "rsipod.hooks",
+  "rsipod.ipc",
+  "rsipod.lab",
+  "rsipod.op_guard",
+  "rsipod.pool",
+  "rsipod.proc",
+  "rsipod.promote",
+  "kernel.coordinator",
+  "kernel.findings",
+  "kernel.identity",
+  "kernel.jit",
+  "kernel.journal",
+  "kernel.locate",
+  "kernel.receipt",
+  "kernel.reinit",
+  "kernel.session",
+  "kernel.swap",
+  "kernel.toy.engine",
+  "kernel.toy.ops",
+  "kernel.toy_lab",
+  "kernel.witness",
+  "rsipod.box",
+  "rsipod.client",
+  "rsipod.gvisor",
+  "rsipod.launch",
+  "rsipod.server",
+  "rsipod.services.auxiliary",
+  "rsipod.services.buffers",
+  "rsipod.services.cache",
+  "rsipod.services.kernel_service",
+  "rsipod.services.memory",
+  "rsipod.services.recovery_service",
+  "rsipod.services.zygote",
+  "rsipod.warm.dynamo_gms",
+  "rsipod.warm.recovery",
+  "rsipod.warm.snapshot_contract",
+  "rsipod.warm.types",
+  "rsipod.warm.weight_store",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"core/kernel/toy/ops.py" = ["F841"]
+
+[tool.pyright]
+pythonVersion = "3.11"
+extraPaths = ["core"]
+typeCheckingMode = "basic"
+include = [
+  "core/kernel/__init__.py",
+  "core/kernel/findings.py",
+  "core/kernel/identity.py",
+  "core/kernel/jit.py",
+  "core/kernel/receipt.py",
+  "core/kernel/toy/engine.py",
+  "core/kernel/toy_lab.py",
+  "core/rsipod/__init__.py",
+  "core/rsipod/__main__.py",
+  "core/rsipod/client.py",
+  "core/rsipod/diffs.py",
+  "core/rsipod/doctor.py",
+  "core/rsipod/gvisor.py",
+  "core/rsipod/hooks.py",
+  "core/rsipod/proc.py",
+  "core/rsipod/services/__init__.py",
+  "core/rsipod/services/auxiliary.py",
+  "core/rsipod/services/buffers.py",
+  "core/rsipod/services/cache.py",
+  "core/rsipod/services/kernel_service.py",
+  "core/rsipod/services/memory.py",
+  "core/rsipod/services/recovery_service.py",
+  "core/rsipod/services/zygote.py",
+  "core/rsipod/warm/__init__.py",
+  "core/rsipod/warm/snapshot_contract.py",
+  "core/rsipod/warm/types.py",
+  "core/rsipod/warm/weight_store.py",
+]

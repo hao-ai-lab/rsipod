@@ -1,0 +1,241 @@
+<p align="center">
+  <img alt="RSIPod" src="assets/rsipod-logo.svg" width="360">
+</p>
+
+<h3 align="center">Live Hot-Reload Sandbox &amp; Multi-Agent GPU Pool for ML Engines</h3>
+
+<p align="center"><b>Keeping Weights Warm While AI Agents Optimize Production ML Engines</b></p>
+
+<p align="center">
+  <a href="#quick-start"><img alt="Quick Start" src="https://img.shields.io/badge/Quick%20Start-Guide-0f766e.svg"></a>
+  <a href="pyproject.toml"><img alt="Python 3.11+" src="https://img.shields.io/badge/Python-3.11%2B-3776ab.svg"></a>
+  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/License-Apache%202.0-green.svg"></a>
+</p>
+
+<p align="center">
+  <a href="#who-should-use-rsipod"><b>Who Should Use RSIPod</b></a> ·
+  <a href="#how-it-works"><b>How It Works</b></a> ·
+  <a href="#supported-engines--results"><b>Engines &amp; Results</b></a> ·
+  <a href="#quick-start"><b>Quick Start</b></a> ·
+  <a href="#next-steps--road-map"><b>Roadmap &amp; Docs</b></a> ·
+  <a href="https://github.com/hao-ai-lab"><b>Hao AI Lab</b></a>
+</p>
+
+
+
+
+RSIPod provides live hot-reload and multi-agent GPU sharing for RSI workloads on AI infra. 
+Today, an agent optimizing a production-grade ML engine must sit through minutes of cold restart for even a one-line change. 
+RSIPod eliminates this bottleneck while keeping shared GPU state safe and isolated. 
+Agents hot-swap Python code, Triton/C++/CUDA kernels, and CUDA graphs directly into a warm engine, with live execution checks, instant rollback, and crash recovery in seconds.
+On vLLM, this cuts edit turnaround from 228 s down to as low as ~100 ms across most of the codebase.
+
+RSIPod works out of the box with existing serving engines (vLLM, SGLang). You can deploy RSIPod locally or on Docker, gVisor (runsc), and Slurm, and drive it from any coding agent over an authenticated HTTP API. 
+We also provide a set of agents to (toolsmiths) to transfer existing codebase into live-editable ones without intrusive code changes. 
+
+
+
+## Quick Start
+
+### Agent-Native Starting
+
+```text
+Install https://github.com/hao-ai-lab/rsipod.git 
+and read core/agents/runtime_overview.md.
+
+Whenever you edit / benchmark / profile an ML engine, 
+use rsipod to hot-reload and verify changes in-place instead of restarting.
+```
+
+**Or install it as a reusable agent skill** ([`core/agents/runtime_overview.md`](core/agents/runtime_overview.md) already ships with `SKILL.md` frontmatter):
+
+```bash
+git clone https://github.com/hao-ai-lab/rsipod.git
+mkdir -p ~/.claude/skills/rsipod 
+ln -sf "$(pwd)/rsipod/core/agents/runtime_overview.md" ~/.claude/skills/rsipod/SKILL.md
+```
+
+### Manual
+
+Requires Python 3.11+ and an active GPU engine environment (`vllm` or `sglang`):
+
+```bash
+git clone https://github.com/hao-ai-lab/rsipod.git && cd rsipod
+pip install -e .
+```
+
+**1. Start a warm vLLM engine** (pick your launcher):
+
+```bash
+# Local (process-native)
+CUDA_VISIBLE_DEVICES=0 rsipod up --launcher local --lab vllm --real \
+  --state /tmp/rsipod-vllm --env RSIPOD_VLLM_MODEL=Qwen/Qwen3-8B
+
+# Docker (container isolation; add `--runtime runsc` for gVisor)
+rsipod up --launcher docker --image <vllm-image> --gpus device=0 \
+  --lab vllm --real --state /tmp/rsipod-vllm --env RSIPOD_VLLM_MODEL=Qwen/Qwen3-8B
+
+# Standalone gVisor (`runsc` + `nvproxy` GPU passthrough)
+CUDA_VISIBLE_DEVICES=0 rsipod up --launcher gvisor --lab vllm --real \
+  --state /tmp/rsipod-vllm --env RSIPOD_VLLM_MODEL=Qwen/Qwen3-8B
+
+# Slurm (`sbatch` job on shared filesystem)
+rsipod up --launcher slurm --lab vllm --real --state /shared/rsipod-vllm \
+  --sbatch-arg=--gres=gpu:1 --env RSIPOD_VLLM_MODEL=Qwen/Qwen3-8B
+```
+
+**2. Wait until warm, then hot-reload, verify, and roll back in place:**
+
+```bash
+export RSIPOD=/tmp/rsipod-vllm/box.json
+rsipod wait
+
+rsipod source vllm.v1.worker.gpu.sample.sampler > /tmp/sampler.py
+# ... edit a function in /tmp/sampler.py ...
+rsipod install --file vllm.v1.worker.gpu.sample.sampler=/tmp/sampler.py
+rsipod check          # verifies the edited path executed + output parity
+rsipod uninstall      # instant journaled rollback to base
+rsipod down --state /tmp/rsipod-vllm
+```
+
+See [`core/rsipod/README.md`](core/rsipod/README.md) for launcher flags (`--mount`, `--dry-run`, `--setup`), or [`docs/quickstart.md`](docs/quickstart.md) for a 30-second CPU-only walkthrough.
+
+
+## Update
+- [2026/11/27] Released RSIPod v0.0.2 🎉
+- [2026/11/24] Integrated [NVIDIA Dynamo Snapshot](https://github.com/ai-dynamo/snapshot) for fast warm recovery via `cuda-checkpoint`
+- [2026/11/16] Added SGLang, veRL, and Miles live-editable adapters.
+- [2026/11/10] Open-sourced RSIPod v0.0.1 🎉
+- [2026/11/08] Added Megatron-LM and FastVideo support. 
+- [2026/11/06] Added vLLM live hot-reload kernel and adapter. Add the RSIPod agents (toolsmiths) and knowledge base. 
+
+
+## Who Should Use RSIPod?
+
+- **Engineers iterating on production ML engines:** If you're repeatedly testing small scheduling, model, or kernel edits in a real system, RSIPod replaces multi-minute restarts with selective live updates (Python, Triton, CUDA graphs, and C++/CUDA) in milliseconds to seconds, with live execution checks so stale graphs or silent no-ops never fool your benchmarks.
+- **Teams running autonomous coding agents:** RSIPod give agents a set of standard API to edit-and-verify safely (`install`, `check`, `reset`, `uninstall`). At failure, RSIPod can rollback or recovery from crash depending on what failed.
+- **Multi-agent workflows sharing one GPU sandbox:** Run concurrent agents against warm GPUs without letting full restarts serialize the team or letting one bad edit crash or poison sibling workers.
+- **Infra teams running battle-tested production forks:** Real production engines carry years of in-house logic and continuous upstream merges—you can't throw them away for a greenfield rewrite just to get fast iteration. RSIPod provides a non-intrusive entry point over your existing codebase, along with **Toolsmith** agents to onboard and continuously improve live-editability without invasive source changes.
+
+
+
+## How It Works
+
+- **Keep GPU weights and states warm while swapping only what changed:** RSIPod applies each edit at the lowest safe tier — runtime flags, Python functions, `@triton.jit` kernels, selective CUDA graphs, or `.cu` side-libraries — with pre-warmed fork server and NVIDIA Dynamo GMS & Snapshot fallback when an edit crosses a process boundary or crashes a worker.
+- **Atomic commit with live execution checks and rollback:** Edits stage while the engine runs, commit atomically across all GPU ranks between steps, record per-rank call counts (`witness`) to prove the new code executed, and reverse via journaling (`~0.05 s` undo).
+- **Multi-agent GPU pool (`SandboxPool`):** Concurrent coding agents share warm GPUs via priority scheduling, anti-starvation aging, elastic role borrowing, per-agent fault isolation, and **`114/114`** verified tamper-evident traces (`43.7×–54.4×` faster than restarting; [study](docs/agent-teams-and-contention.md)).
+- **Sandbox verification suite:** Every lab is validated against the growing **sandbox verification suite** (`rsipod conformance`, [`core/conformance/README.md`](core/conformance/README.md)).
+
+Explore the interactive map in [`docs/architecture.html`](docs/architecture.html) or read the layer breakdown in [`docs/concepts.md`](docs/concepts.md):
+
+```text
++---------------------------------------------------------------------------------------------------+
+| Layer 1 · Control Plane               core/rsipod/                                                |
+|   rsipod CLI & HTTP Box (cli/server) · SandboxPool & PoolAutoScaler · BaseLab / LabUnderTest      |
++---------------------------------------------------------------------------------------------------+
+| Layer 2 · Hot-Reload Kernel (stdlib)  core/kernel/                                        |
+|   Coordinator & Session (2PC) · swap & jit (R0 / Triton) · witness & Journal · findings/identity  |
++---------------------------------------------------------------------------------------------------+
+| Layer 3 · Warm Recovery & Substrate   core/rsipod/warm/, forksafe.py                      |
+|   forksafe & IPC · Zygote + CUDA IPC Holder · Dynamo GMS Standby Shadow & CRIU Snapshot           |
++---------------------------------------------------------------------------------------------------+
+| Layer 4 · Thin Engine Adapters        repos/<engine>/ (2 engines)                         |
+|   vLLM · SGLang                                                                                   |
++===================================================================================================+
+| Cross-Cutting Plane · core/conformance/ & .agents/plugins/rstack/                         |
+|   Sandbox Verification Suite (c0-c10) · rstack PR & CI Gates                                      |
++---------------------------------------------------------------------------------------------------+
+```
+
+### Hot-Reload & Recovery Mechanism
+
+RSIPod routes each edit to the cheapest tier for recovery (weighted by the time to recovery). It falls back to warm recovery only when an edit crosses a process boundary or faults. Here we demonstrate some example mechanisms and the time to edit supported in vLLM:
+
+| Hot-Reload / Recovery Tier | What Changes | Typical Latency |
+| :--- | :--- | ---: |
+| **Live runtime config** | Scheduler & batching flags (`max_num_seqs`, policy) in process | 5 ~ 20 ms |
+| **Python & Triton hot-swap** | Python functions & `@triton.jit` kernels across all ranks (~0.05 s undo) | 50 ~ 200 ms |
+| **Selective CUDA graph recapture** | Only CUDA graphs affected by an edited forward path | 0.5 ~ 5 s |
+| **C++/CUDA (`.cu`) side-library reload** | Compiled native kernels rebound into `torch.ops._C` + selective recapture | 5 ~ 20 s [^1] |
+| **Standby Shadow / Snapshot** | Parked GPU-weight-resident failover or NVIDIA Dynamo GMS / CRIU / `cuda-checkpoint` restore | 100 ms ~ 7 s |
+
+[^1]: depending on kernel compilation time and the structure of shared library
+
+
+
+### Safety & Correctness Guarantees
+
+Every live edit is guarded against silent no-ops, stale CUDA graphs, and state drift:
+
+| Guarantee | What It Enforces |
+| :--- | :--- |
+| **[Atomic step-gap swap](docs/mechanisms.md)** | Stages edits while the engine runs and commits across all ranks together between steps. |
+| **[Execution check](core/INTERFACE.md)** | Counts calls on every rank so silent no-op edits (`zero_witness`) fail instead of passing. |
+| **[Journaled rollback](docs/mechanisms.md)** | Logs every mutation's inverse; `uninstall` restores exact code objects and verifies base identity. |
+| **[Explicit restart boundaries](docs/kernels-and-graphs.md)** | Refuses unsafe edits before touching state and names the cheapest warm tier (Triton, CUDA graph recapture, `.cu` reload, or pre-warmed fork server + CUDA IPC). |
+| **[Sandbox verification suite](core/conformance/README.md)** | Verifies repeatability, parity with fresh restart, crash/hang fault handling, and repeated undo stability. |
+
+See [`docs/mechanisms.md`](docs/mechanisms.md) for all restart boundaries and CPU tests, and [`core/agents/`](core/agents/) for ready-to-use agent prompts.
+
+
+## Supported Engines & Results
+
+| Engine | Category | Supported Hot-Reload | Restart | `RSIPod` | Speedup |
+| :--- | :--- | :--- | ---: | ---: | ---: |
+| **`vLLM`** | Serving | Python, Triton, selective CUDA graphs, `.cu`, live reconfig, Dynamo GMS/Snapshot & Shadow | 228 s | 0.08 ~ 2.4 s | **up to 95×** |
+| **`SGLang`** | Serving | Python, Triton, CUDA graphs, warm fork server, CUDA IPC, Dynamo GMS/Snapshot & Shadow | 66.4 s | 0.38 ~ 1.77 s | **up to 176×** |
+
+See **[`docs/concepts.md`](docs/concepts.md)** for core concepts, **[`docs/mechanisms.md`](docs/mechanisms.md)** for restart boundaries and Dynamo benchmarks, and **[`docs/engines.md`](docs/engines.md)** for full engine tables and per-tier costs.
+
+<!-- Some more features: 
+- **Composes with NVIDIA Dynamo (`GMS` + `Snapshot`):** Keeps multi-GPU weights warm in VRAM for fast crash recovery (`9.3–15.4 s` on `151–491 GiB` frontier models, or `0.1–1.9 s` with Standby Shadow) while RSIPod applies live code edits in `~50–100 ms` ([details](docs/mechanisms.md)).
+- **Multi-agent GPU sharing (`SandboxPool`):** Concurrent coding agents share warm GPUs with per-agent fault isolation—`44–54×` faster than restarting, with zero blast radius on sibling workers when an edit crashes ([study](docs/agent-teams-and-contention.md)). -->
+
+
+
+
+
+
+## Documentation Map
+- **[`docs/concepts.md`](docs/concepts.md)** — Plain-English overview of `rsipod`, hot-reload tiers, live execution checks (`witness`), and journaled rollback.
+- **[`docs/engines.md`](docs/engines.md)** — Full engine summary, measured speedups, and repository layout.
+- **[`docs/mechanisms.md`](docs/mechanisms.md)** — Restart-boundary table, NVIDIA Dynamo GMS & Snapshot alignment benchmarks, and CPU tests.
+- **[`docs/kernels-and-graphs.md`](docs/kernels-and-graphs.md)** — Deep dive into Python bytecode swaps, Triton `@jit` rebuilds, and CUDA graph replay / `Tier-A` patching.
+- **[`docs/agent-teams-and-contention.md`](docs/agent-teams-and-contention.md)** — Multi-agent `SandboxPool` contention, Standby Shadow failover, rogue isolation, and elastic scaling study.
+- **[`core/conformance/README.md`](core/conformance/README.md)** — The sandbox verification suite (`rsipod conformance`) and CPU toy lab guide.
+- **[`CONTRIBUTING.md`](CONTRIBUTING.md)** & **[`.agents/plugins/rstack/README.md`](.agents/plugins/rstack/README.md)** — Contributor guidelines and deterministic `rstack` workflow gates.
+
+## Next Steps & Road map
+
+- 👀 Robust integration of multi-tenant GPU sharing in modern serverless / microvm frameworks (preview `SandboxPool` for sandbox-level concurrency control)
+- 🚧 Zero-recapture CUDA graph patching: Generalizing in-place kernel parameter updates inside live CUDA graphs without recapture.
+- 🚧 Cluster & Kubernetes deployment: Native Kubernetes launcher (`--launcher k8s`) and multi-node warm recovery for training & RL.
+- 🚧 Agent knowledge base & Toolsmith refactor: Reorganized per-engine knowledge bases and streamlined Toolsmith onboarding workflows.
+
+👀 = in preview, 🚧 = in progress, 💭 = just an idea
+
+<!-- - 👀 Standalone kernel platform (`KernelLab`): Live-editing and isolated benchmarking for `@triton.jit` and `.cu` kernels. -->
+<!-- - 👀 Expanded engine coverage: Construct adapters for `TRT-LLM`, `Transformers`, `TorchTitan`, `NeMo-RL`, `vLLM-Omni`, `SGLang-Omni`, `NVIDIA Dynamo`, and `Isaac Lab`.  -->
+<!-- :** Concurrent coding agents sharing warm GPUs with per-agent fault isolation and region-granular GPU exclusivity.  -->
+
+
+## Contributors
+
+<p>
+  <a href="https://github.com/GindaChen"><img src="https://github.com/GindaChen.png?size=112" width="56" alt="Junda Chen" title="Junda Chen (@GindaChen)"></a>
+</p>
+
+## Citation
+
+```bibtex
+@misc{rsipod2026,
+  title        = {{RSIPod}: A Live Hot-Reload Sandbox for {RSI} on {AI} Infrastructure},
+  author       = {{Hao AI Lab}},
+  year         = {2026},
+  howpublished = {\url{https://github.com/hao-ai-lab/rsipod}}
+}
+```
+
+## License
+
+Apache License 2.0 — see [`LICENSE`](LICENSE).
