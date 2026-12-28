@@ -1,0 +1,17 @@
+--- a/sgl_amd_mono/hcu/glm_xt/native.py
++++ b/sgl_amd_mono/hcu/glm_xt/native.py
+@@ -1059,6 +1059,14 @@
+             return 0
+         return local_b
+ 
++    def hot_load_hsaco(self, native_plan, image, sha256):
++        """Stage only. RSIPod owns the unanimous vote and live dispatch switch."""
++        if os.environ.get("GLMXT_RSIPOD_HSACO") != "1":
++            raise RuntimeError("HSACO staging disabled")
++        from hsaco.runtime import Dispatch
++
++        return Dispatch(self, native_plan, image, sha256)
++
+     def reserve(self):
+         import torch
+ 
